@@ -1,0 +1,37 @@
+name: Recuperar acceso del organizador
+
+# Pone un enlace nuevo al organizador cuando ha perdido el suyo.
+# Solo recibe el hash SHA-256 del enlace nuevo: el enlace en sí nunca pasa por GitHub.
+on:
+  workflow_dispatch:
+    inputs:
+      hash:
+        description: "SHA-256 (hex) del enlace nuevo"
+        required: true
+
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+      NEW_HASH: ${{ inputs.hash }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Comprobar el hash
+        run: echo "$NEW_HASH" | grep -Eq '^[0-9a-f]{64}$'
+      - name: Base de datos
+        run: |
+          ID=$(npx wrangler d1 list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const d=JSON.parse(s).find(x=>x.name==="viatge-db");process.stdout.write(d?(d.uuid||d.database_id||""):"")})')
+          test -n "$ID"
+          sed -i "s/^database_id = .*/database_id = \"$ID\"/" wrangler.toml
+      - name: Cambiar el enlace del organizador
+        run: |
+          npx wrangler d1 execute viatge-db --remote --command "UPDATE members SET token_hash = '$NEW_HASH' WHERE role = 'owner'"
+          npx wrangler d1 execute viatge-db --remote --command "SELECT name, role FROM members"
